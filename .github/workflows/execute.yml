@@ -1,10 +1,10 @@
-name: Executar versão de testes
-
+name: Execute Tests by version
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Versão da branch create-tests (ex.: v.0001 ou 1)"
+        description: "Select version create-tests (ex.: v.0001 ou 1)"
+        default: 'v.0001'
         required: true
         type: string
 
