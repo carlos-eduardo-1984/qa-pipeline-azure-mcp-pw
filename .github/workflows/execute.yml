@@ -1,0 +1,73 @@
+name: Executar versão de testes
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versão da branch create-tests (ex.: v.0001 ou 1)"
+        required: true
+        type: string
+
+run-name: Testes ${{ inputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  run-version:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      BASE_URL: ${{ vars.BASE_URL }}
+      HEADLESS: "true"
+
+    steps:
+      # Código e configuração da branch escolhida em "Run workflow".
+      - uses: actions/checkout@v7
+
+      - name: Obter a versão da branch create-tests
+        id: version
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:REQUESTED.Trim() -notmatch '^(v\.)?(\d{1,4})$') {
+            throw "Versão inválida: '$env:REQUESTED'. Use, por exemplo, v.0001."
+          }
+          $name = 'v.{0:d4}' -f [int]$Matches[2]
+
+          git config core.longpaths true
+          git fetch --depth=1 origin '+refs/heads/create-tests:refs/remotes/origin/create-tests'
+
+          $available = git ls-tree --name-only origin/create-tests versions/ | ForEach-Object { Split-Path $_ -Leaf }
+          if ($available -notcontains $name) {
+            throw "A versão $name não existe. Disponíveis: $($available -join ', ')"
+          }
+          git checkout origin/create-tests -- "versions/$name"
+          "name=$name" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Instalar dependências e o Chromium
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm install
+          npx playwright install chromium
+
+      - name: Executar os testes e gerar o relatório
+        env:
+          VERSION: ${{ steps.version.outputs.name }}
+        run: .\run-version.ps1 $env:VERSION -ProjectDir $env:GITHUB_WORKSPACE
+
+      - name: Guardar o relatório
+        if: always() && steps.version.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: relatorio-${{ steps.version.outputs.name }}-${{ github.run_number }}
+          path: versions/${{ steps.version.outputs.name }}/runs/
+          if-no-files-found: warn
