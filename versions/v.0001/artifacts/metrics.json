@@ -1,0 +1,21 @@
+{
+  "total": 13,
+  "executed": 13,
+  "passed": 13,
+  "execution_coverage": 100.0,
+  "pass_rate": 100.0,
+  "history": [
+    {
+      "attempt": 1,
+      "pass_rate": 53.84615384615385
+    },
+    {
+      "attempt": 2,
+      "pass_rate": 53.84615384615385
+    },
+    {
+      "attempt": 3,
+      "pass_rate": 100.0
+    }
+  ]
+}

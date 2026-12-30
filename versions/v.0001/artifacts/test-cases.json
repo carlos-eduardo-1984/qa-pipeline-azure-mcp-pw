@@ -1,0 +1,133 @@
+[
+  {
+    "id": "ADO-1-TC01",
+    "issue": "ADO-1",
+    "title": "TC-1",
+    "steps": [
+      "Navigate to the Large Form page on a freshly loaded page",
+      "Type 'Ana' into First name and 'Silva' into Last name"
+    ],
+    "expected": "Text inputs keep both values"
+  },
+  {
+    "id": "ADO-1-TC02",
+    "issue": "ADO-1",
+    "title": "TC-2",
+    "steps": [
+      "Navigate to the Large Form page on a freshly loaded page",
+      "Enter 'ana@example.com' and a password into the sensitive/email fields"
+    ],
+    "expected": "Fields accept expected input and keep the expected values without leaking in plain-text assertions"
+  },
+  {
+    "id": "ADO-1-TC03",
+    "issue": "ADO-1",
+    "title": "TC-3",
+    "steps": [
+      "Navigate to the Large Form page on a freshly loaded page",
+      "Update 'Years of experience' (e.g., from '5' to '8')"
+    ],
+    "expected": "Existing values can be updated or appended and retain '8'"
+  },
+  {
+    "id": "ADO-1-TC04",
+    "issue": "ADO-1",
+    "title": "TC-4",
+    "steps": [
+      "Navigate to the Large Form page on a freshly loaded page",
+      "Pressing Tab to move focus sequentially through controls"
+    ],
+    "expected": "Keyboard navigation moves across fields without getting trapped"
+  },
+  {
+    "id": "ADO-1-TC05",
+    "issue": "ADO-1",
+    "title": "TC-6",
+    "steps": [
+      "Navigate to the Large Form page on a freshly loaded page",
+      "Locate fields that only have name or weak attributes"
+    ],
+    "expected": "Ambiguous/weakly-identified fields remain targetable and work reliably in automation"
+  },
+  {
+    "id": "ADO-1-TC06",
+    "issue": "ADO-1",
+    "title": "TC-7",
+    "steps": [
+      "Navigate to the Large Form page on a freshly loaded page with edited text and selection values",
+      "Click Reset"
+    ],
+    "expected": "Reset restores initial state, clearing or reverting user edits back to defaults"
+  },
+  {
+    "id": "ADO-1-TC07",
+    "issue": "ADO-1",
+    "title": "TC-8",
+    "steps": [
+      "Navigate to the Large Form page on a freshly loaded page",
+      "Refresh the page with unsaved edits"
+    ],
+    "expected": "Reloading starts over, discarding unsaved edits and restoring initial values"
+  },
+  {
+    "id": "ADO-2-TC01",
+    "issue": "ADO-2",
+    "title": "TC-01-API Answers check",
+    "steps": [
+      "Send a GET request to ${API_URL}/comments with Header Accept: application/json"
+    ],
+    "expected": "A request succeeds (200) and returns JSON"
+  },
+  {
+    "id": "ADO-2-TC02",
+    "issue": "ADO-2",
+    "title": "TC-02-API Comment check",
+    "steps": [
+      "Send a GET request to ${API_URL}/comments",
+      "Verify each comment in the response"
+    ],
+    "expected": "Each has postId, id, name, email and body"
+  },
+  {
+    "id": "ADO-2-TC03",
+    "issue": "ADO-2",
+    "title": "TC-03-API Found person",
+    "steps": [
+      "Send a GET request to ${API_URL}/comments",
+      "Look for \"Nikita@garfield.biz\" in the list"
+    ],
+    "expected": "\"Nikita@garfield.biz\" is in the list"
+  },
+  {
+    "id": "ADO-2-TC04",
+    "issue": "ADO-2",
+    "title": "TC-04-API List creation",
+    "steps": [
+      "Send a GET request to ${API_URL}/comments",
+      "Count the number of comments returned"
+    ],
+    "expected": "Exactly 500 comments"
+  },
+  {
+    "id": "ADO-2-TC05",
+    "issue": "ADO-2",
+    "title": "TC-05-API Unknow not listed",
+    "steps": [
+      "Send a GET request to ${API_URL}/comments",
+      "Confirm the list is not empty",
+      "Check for the presence of \"naoexiste@teste.com\""
+    ],
+    "expected": "\"naoexiste@teste.com\" is absent"
+  },
+  {
+    "id": "ADO-2-TC06",
+    "issue": "ADO-2",
+    "title": "TC-06-API Search emails",
+    "steps": [
+      "Send a GET request to ${API_URL}/comments",
+      "Confirm the list is not empty",
+      "Check for the presence of \"nikita@garfield.biz\""
+    ],
+    "expected": "\"nikita@garfield.biz\" is absent"
+  }
+]
