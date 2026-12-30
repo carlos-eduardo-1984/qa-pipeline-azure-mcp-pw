@@ -1,0 +1,188 @@
+name: QA Pipeline
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Evita que duas execuções criem a mesma versão.
+concurrency:
+  group: create-tests
+  cancel-in-progress: false
+
+jobs:
+  qa-pipeline:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: pwsh
+    # Não secretos: Settings > Secrets and variables > Actions > Variables
+    env:
+      ORG_ID: ${{ vars.ORG_ID }}
+      AZURE_DEVOPS_PROJECT: ${{ vars.AZURE_DEVOPS_PROJECT }}
+      AZURE_DEVOPS_TAG: ${{ vars.AZURE_DEVOPS_TAG || 'test' }}
+      BASE_URL: ${{ vars.BASE_URL }}
+      LLM_PROVIDER: ${{ vars.LLM_PROVIDER || 'gemini' }}
+      LLM_MODEL: ${{ vars.LLM_MODEL }}
+      MAX_REVIEWS: ${{ vars.MAX_REVIEWS || '15' }}
+      HEADLESS: "true"   # o runner não tem ecrã para mostrar o navegador
+      PYTHONUTF8: "1"
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Criar o ambiente virtual e instalar dependências Python
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          py -3.12 -m venv .venv
+          .\.venv\Scripts\Activate.ps1
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Instalar dependências Node e o Chromium
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm install
+          npm install @azure-devops/mcp@2.11.1
+          npx playwright install chromium
+
+      - name: Preparar a nova versão
+        id: version
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git config --global core.longpaths true
+          $wt = Join-Path $env:RUNNER_TEMP 'create-tests'
+
+          if (git ls-remote --heads origin create-tests) {
+            git fetch --depth=1 origin '+refs/heads/create-tests:refs/remotes/origin/create-tests'
+            git worktree add -B create-tests $wt origin/create-tests
+          } else {
+            git worktree add -B create-tests $wt HEAD
+          }
+
+          # Próximo número, considerando as versões já existentes na branch e no código.
+          $max = 0
+          Get-ChildItem "$wt/versions", versions -Directory -ErrorAction SilentlyContinue |
+            Where-Object Name -match '^v\.\d{4}$' |
+            ForEach-Object { $max = [Math]::Max($max, [int]$_.Name.Substring(2)) }
+          $name = 'v.{0:d4}' -f ($max + 1)
+          New-Item "versions/$name" -ItemType Directory -Force | Out-Null
+
+          # Runner limpo: sem isto, testes antigos do repositório seriam arquivados noutra versão.
+          $paths = .\.venv\Scripts\python -c "from qa_pipeline.config import GENERATED, ARTIFACTS; print(GENERATED); print(ARTIFACTS)"
+          $paths | Where-Object { Test-Path $_ } | ForEach-Object { Remove-Item $_ -Recurse -Force }
+
+          "name=$name" >> $env:GITHUB_OUTPUT
+          "generated=$($paths[0])" >> $env:GITHUB_OUTPUT
+          "artifacts=$($paths[1])" >> $env:GITHUB_OUTPUT
+          "worktree=$wt" >> $env:GITHUB_OUTPUT
+
+      - name: Arrancar o LangGraph e executar o pipeline
+        # Os segredos só ficam disponíveis neste passo.
+        env:
+          AZURE_DEVOPS_PAT: ${{ secrets.AZURE_DEVOPS_PAT }}
+          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.LLM_GITHUB_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}
+        run: |
+          $keys = @{ gemini = 'GOOGLE_API_KEY'; copilot = 'GITHUB_TOKEN'; claude = 'ANTHROPIC_API_KEY'; openai = 'OPENAI_API_KEY' }
+          $key = $keys[$env:LLM_PROVIDER]
+          if (-not $key) { throw "LLM_PROVIDER inválido: $env:LLM_PROVIDER" }
+          $missing = 'ORG_ID', 'AZURE_DEVOPS_PROJECT', 'BASE_URL', 'AZURE_DEVOPS_PAT', $key |
+            Where-Object { -not [Environment]::GetEnvironmentVariable($_) }
+          if ($missing) { throw "Secrets/vars em falta: $($missing -join ', ')" }
+
+          if (-not (Test-Path .env)) { New-Item .env -ItemType File | Out-Null }
+          .\.venv\Scripts\Activate.ps1
+
+          $server = Start-Process python -PassThru -NoNewWindow `
+            -ArgumentList '-m langgraph_cli dev --allow-blocking --no-reload --no-browser --port 2024' `
+            -RedirectStandardOutput langgraph.log -RedirectStandardError langgraph.err.log
+          try {
+            $ready = $false
+            foreach ($i in 1..60) {
+              if ($server.HasExited) { break }
+              try { Invoke-RestMethod http://127.0.0.1:2024/ok | Out-Null; $ready = $true; break }
+              catch { Start-Sleep -Seconds 2 }
+            }
+            if (-not $ready) { throw 'O servidor LangGraph não arrancou.' }
+
+            # Cada revisão gasta 3 passos do grafo: 15 revisões passam o limite de 25.
+            $body = @{ assistant_id = 'qa_pipeline'; input = @{}; config = @{ recursion_limit = 100 } } |
+              ConvertTo-Json -Depth 5
+            $result = Invoke-RestMethod http://127.0.0.1:2024/runs/wait -Method Post `
+              -ContentType 'application/json' -Body $body -TimeoutSec 9000
+
+            if ($result.__error__) { throw "O pipeline falhou: $($result.__error__.message)" }
+            if ($null -eq $result.pass_rate) { throw 'Nenhum caso de teste foi executado.' }
+            Write-Host $result.message
+            if ($result.pass_rate -lt 100) { throw "Só $($result.pass_rate)% dos testes passaram." }
+          }
+          finally {
+            if (-not $server.HasExited) { taskkill /PID $server.Id /T /F | Out-Null }
+            Get-Content langgraph.log, langgraph.err.log -ErrorAction SilentlyContinue
+          }
+
+      - name: Gravar a versão na branch create-tests
+        if: always() && steps.version.outcome == 'success'
+        env:
+          NAME: ${{ steps.version.outputs.name }}
+          GENERATED_DIR: ${{ steps.version.outputs.generated }}
+          ARTIFACTS_DIR: ${{ steps.version.outputs.artifacts }}
+          WORKTREE: ${{ steps.version.outputs.worktree }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $dest = "versions/$env:NAME"
+
+          # Junta na versão os testes e os resultados desta execução.
+          $sources = @{
+            'generated'      = $env:GENERATED_DIR
+            'artifacts'      = $env:ARTIFACTS_DIR
+            'allure-results' = 'allure-results'
+            'allure-report'  = 'allure-report'
+          }
+          foreach ($item in $sources.GetEnumerator()) {
+            if (Test-Path "$($item.Value)/*") {
+              New-Item "$dest/$($item.Key)" -ItemType Directory -Force | Out-Null
+              Copy-Item "$($item.Value)/*" "$dest/$($item.Key)" -Recurse -Force
+            }
+          }
+          if (-not (Test-Path "$dest/generated")) {
+            Write-Host 'Nenhum teste gerado; nada para gravar.'
+            exit 0
+          }
+          $fixtures = Join-Path (Split-Path $env:GENERATED_DIR) 'fixtures.ts'
+          if (Test-Path $fixtures) { Copy-Item $fixtures $dest }
+
+          New-Item "$env:WORKTREE/versions" -ItemType Directory -Force | Out-Null
+          Copy-Item $dest "$env:WORKTREE/versions" -Recurse -Force
+
+          Set-Location $env:WORKTREE
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add --force -- $dest
+          git commit -m "Testes $env:NAME (execução ${{ github.run_number }})"
+          git push origin create-tests
+
+      - name: Guardar relatórios
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: qa-reports-${{ github.run_number }}
+          path: |
+            versions/
+            artifacts/
+            allure-report/
+          if-no-files-found: warn
